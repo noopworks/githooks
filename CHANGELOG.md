@@ -2,7 +2,7 @@
 
 Theo [Semantic Versioning](https://semver.org/). Đổi tên biến môi trường, file cấu hình hay cách áp là thay đổi major.
 
-## 1.0.0 — chưa phát hành
+## 1.0.0 — 2026-12-17
 
 Bản đầu, chuyển từ thư mục hook dùng chung của workspace Noopworks (`pre-commit` 1.3, `commit-msg` 1.1).
 
