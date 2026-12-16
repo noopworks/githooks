@@ -1,0 +1,12 @@
+# Ghim nguồn + toolchain cho Betterleaks. Đổi version = đổi CẢ 4 dòng TAG/COMMIT/VERSION/LDFLAGS_X và hash.
+# (cập nhật đúng quy trình: xem secret-scan/README.md)
+NAME=betterleaks
+VERSION=1.10.1
+TAG=v1.10.1
+COMMIT=39d5bdcf34db54e944facac5cf6e8b03db5e2b99
+REPO_URL=https://github.com/betterleaks/betterleaks
+GO_VERSION=1.27.4
+MAIN_PKG=main.go
+LDFLAGS_X=github.com/betterleaks/betterleaks/version.Version=1.10.1
+# SHA-256 của binary build `-trimpath` với go1.27.4 (đã kiểm: trùng nhau khi build ở hai thư mục khác nhau)
+SHA256_linux_amd64=90e66e2039c5f918ed13cc8b88ac1e3bb3a9ded9bc9f842d40f4543a361674ed

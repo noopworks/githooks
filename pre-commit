@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# pre-commit — secret scan + private-workspace reference scan
+# Phiên bản: theo tag của repo githooks (xem CHANGELOG.md).
+#
+# Áp cho mọi repo dưới một workspace: ./install.sh (includeIf gitdir → core.hooksPath tuyệt đối). Xem README.md.
+#
+# Chặn commit nếu staged content match:
+#   (1) common secret patterns (AWS/GCP/GitHub/Slack/private keys/conn strings)
+#   (2) private-workspace references — absolute home paths lộ username, +
+#       org-specific tokens từ denylist LOCAL (secret-denylist.local cạnh hook,
+#       gitignored — file committed này KHÔNG chứa tên tổ chức nào).
+#   (3) nếu bật overlay `secretscan`: secret-scan/scan.sh --staged (scanner ngoài, fail-closed).
+# Bypass khi cần (rare): git commit --no-verify
+
+set -u
+
+RED=$'\033[0;31m'
+YELLOW=$'\033[0;33m'
+NC=$'\033[0m'
+
+# Secret patterns — extendable
+PATTERNS=(
+  # AWS
+  'AKIA[0-9A-Z]{16}'
+  'aws_secret_access_key[[:space:]]*=[[:space:]]*[A-Za-z0-9/+=]{40}'
+  # GCP
+  '"type":[[:space:]]*"service_account"'
+  # GitHub
+  'gh[opsu]_[A-Za-z0-9]{36,}'
+  'github_pat_[A-Za-z0-9_]{82}'
+  # Slack
+  'xox[baprs]-[A-Za-z0-9-]{10,}'
+  # Generic API keys / tokens (high-entropy, prefixed)
+  '(api[_-]?key|secret|token|password|passwd|pwd)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9_-]{20,}'
+  # Private keys
+  '-----BEGIN[[:space:]]+(RSA|DSA|EC|OPENSSH|PGP)?[[:space:]]*PRIVATE[[:space:]]+KEY'
+  # Connection strings
+  '(mysql|postgres|postgresql|mongodb|redis|amqp)://[^[:space:]:]+:[^[:space:]@]+@'
+  'jdbc:[a-z]+://[^[:space:]:]+:[^[:space:]@]+@'
+)
+
+# --- Private-workspace heuristics (GENERIC — no org names committed here) ---
+# Absolute home path leaking a real username. Placeholder usernames allowed below.
+PRIV_PATTERN='(/Users/|/home/|/mnt/c/Users/)[A-Za-z0-9._-]+'
+# Allowlist of placeholder/CI usernames (ERE alternation) — không coi là leak.
+PRIV_ALLOW='/(Users|home)/(linuxbrew|alex|james|user|you|me|example|runner|ubuntu|root|<user>)([/."'"'"']|$)'
+PRIV_ALLOW_MNT='/mnt/c/Users/(james|user|you|example|<user>)([/."'"'"']|$)'
+
+# --- Org-specific denylist (LOCAL, gitignored — chứa tên tổ chức ở đây, KHÔNG trong file committed) ---
+DENY_FILE="$(dirname "$0")/secret-denylist.local"
+DENY_PATTERNS=()
+if [ -f "$DENY_FILE" ]; then
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue;; esac
+    DENY_PATTERNS+=("$line")
+  done < "$DENY_FILE"
+fi
+
+# Filenames that should never be committed
+FILENAME_BLOCKLIST_REGEX='(^|/)(\.env(\..+)?|.*\.pem|.*\.key|.*\.p12|.*\.jks|.*\.secret|credentials\.json|service-account.*\.json|id_rsa|id_dsa|id_ecdsa|id_ed25519)$'
+
+found=0
+report() {
+  if [ "$found" -eq 0 ]; then
+    printf "%b\n" "${RED}❌ pre-commit: potential secrets / private-workspace refs detected${NC}"
+    found=1
+  fi
+  printf "  %s\n" "$1"
+}
+
+staged_files=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$staged_files" ] && exit 0
+
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
+
+  # Filename check
+  if printf '%s\n' "$file" | grep -qE "$FILENAME_BLOCKLIST_REGEX"; then
+    report "$file — sensitive filename (blocked)"
+    continue
+  fi
+
+  # Content check (only on text files; skip binaries via grep -I)
+  staged=$(git show ":$file" 2>/dev/null) || continue
+
+  # (1) secret patterns
+  for pat in "${PATTERNS[@]}"; do
+    matches=$(printf '%s' "$staged" | grep -InE "$pat" 2>/dev/null | head -3 || true)
+    if [ -n "$matches" ]; then
+      while IFS= read -r line; do
+        report "$file:${line%%:*} — secret pattern: $(printf '%s' "$pat" | cut -c1-40)"
+      done <<< "$matches"
+    fi
+  done
+
+  # (2a) private-workspace absolute home paths (generic, allowlist-filtered)
+  priv=$(printf '%s' "$staged" | grep -InE "$PRIV_PATTERN" 2>/dev/null \
+           | grep -vEi "$PRIV_ALLOW" | grep -vEi "$PRIV_ALLOW_MNT" | head -3 || true)
+  if [ -n "$priv" ]; then
+    while IFS= read -r line; do
+      report "$file:${line%%:*} — absolute home path lộ username (dùng \${CLAUDE_PLUGIN_ROOT}/\$HOME/placeholder)"
+    done <<< "$priv"
+  fi
+
+  # (2b) org-specific denylist (local file)
+  if [ "${#DENY_PATTERNS[@]}" -gt 0 ]; then
+    for dp in "${DENY_PATTERNS[@]}"; do
+      dmatch=$(printf '%s' "$staged" | grep -IniE "$dp" 2>/dev/null | head -2 || true)
+      if [ -n "$dmatch" ]; then
+        while IFS= read -r line; do
+          report "$file:${line%%:*} — denylisted org/private token (secret-denylist.local)"
+        done <<< "$dmatch"
+      fi
+    done
+  fi
+done <<< "$staged_files"
+
+if [ "$found" -ne 0 ]; then
+  printf "\n%b%s%b\n" "$YELLOW" "Nếu false-positive, chạy: git commit --no-verify" "$NC"
+  printf "%bChỉ bypass khi đã verify thật sự không phải secret / không phải ref nội bộ.%b\n" "$YELLOW" "$NC"
+  exit 1
+fi
+
+# Bật/tắt overlay: env GITHOOKS_<NAME> → overlays.local.conf → overlays.conf → off.
+overlay_on() {
+  local name="$1"
+  local envvar="GITHOOKS_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')"
+  local ev="${!envvar:-}"
+  if [ -n "$ev" ]; then
+    case "$ev" in 1|on|true|yes|ON|On|TRUE|YES) return 0;; *) return 1;; esac
+  fi
+  # overlays.local.conf (gitignored, riêng từng workspace) thắng overlays.conf (mặc định của repo).
+  local conf val
+  for conf in "$(dirname "$0")/overlays.local.conf" "$(dirname "$0")/overlays.conf"; do
+    [ -f "$conf" ] || continue
+    val=$(grep -iE "^[[:space:]]*${name}[[:space:]]*=" "$conf" 2>/dev/null | tail -1 | sed 's/.*=[[:space:]]*//' | tr -d '[:space:]')
+    [ -n "$val" ] || continue
+    case "$val" in 1|on|true|yes|ON|On|TRUE|YES) return 0;; *) return 1;; esac
+  done
+  return 1
+}
+
+# Lớp scanner ngoài (defense-in-depth sau lớp regex ở trên): secret-scan/scan.sh — scanner CẮM RÚT ĐƯỢC.
+# Chọn scanner trong secret-scan/scan.conf (`backends=betterleaks|gitleaks|command|a,b`) hoặc env
+# SECRET_SCAN_BACKENDS. Binary được build từ nguồn đã ghim lần đầu (không cần cài tay), quét KHÔNG MẠNG,
+# fail-closed (lỗi scanner / thiếu scanner / canary hỏng = chặn). Bật/tắt: overlays(.local).conf `secretscan=on|off`
+# hoặc env GITHOOKS_SECRETSCAN=0. Chi tiết: secret-scan/README.md.
+if overlay_on secretscan; then
+  "$(dirname "$0")/secret-scan/scan.sh" --staged || exit 1
+fi
+
+exit 0

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# commit-msg — Conventional Commits format check
+# Phiên bản: theo tag của repo githooks (xem CHANGELOG.md). Cách áp: README.md (install.sh).
+#
+# Validate dòng đầu commit message theo format:
+#   type(scope): summary
+# - type: feat|fix|docs|chore|refactor|test|style|perf|build|ci|revert
+# - scope: optional, lowercase, [a-z0-9._/-]+ (vd. api, skills/git-safety)
+# - summary: 1-72 ký tự, lowercase đầu hợp lệ
+#
+# Bypass khi cần (rare): git commit --no-verify
+
+set -u
+
+msg_file="${1:-}"
+[ -z "$msg_file" ] && exit 0
+[ ! -f "$msg_file" ] && exit 0
+
+# First non-comment line
+first_line=$(grep -v '^#' "$msg_file" | sed -n '1{/^$/d;p;q;}')
+
+# Skip auto-generated messages
+case "$first_line" in
+  Merge*|Revert*|"fixup!"*|"squash!"*|"amend!"*) exit 0 ;;
+  '') exit 0 ;;  # empty — git itself will reject
+esac
+
+# Pattern: type(scope?)!?: summary
+PATTERN='^(feat|fix|docs|chore|refactor|test|style|perf|build|ci|revert)(\([a-z0-9._/-]+\))?!?: .{1,72}$'
+
+RED=$'\033[0;31m'
+YELLOW=$'\033[0;33m'
+NC=$'\033[0m'
+
+# Bật/tắt overlay: env GITHOOKS_<NAME> → overlays.local.conf → overlays.conf → off.
+overlay_on() {
+  local name="$1"
+  local envvar="GITHOOKS_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')"
+  local ev="${!envvar:-}"
+  if [ -n "$ev" ]; then
+    case "$ev" in 1|on|true|yes|ON|On|TRUE|YES) return 0;; *) return 1;; esac
+  fi
+  # overlays.local.conf (gitignored, riêng từng workspace) thắng overlays.conf (mặc định của repo).
+  local conf val
+  for conf in "$(dirname "$0")/overlays.local.conf" "$(dirname "$0")/overlays.conf"; do
+    [ -f "$conf" ] || continue
+    val=$(grep -iE "^[[:space:]]*${name}[[:space:]]*=" "$conf" 2>/dev/null | tail -1 | sed 's/.*=[[:space:]]*//' | tr -d '[:space:]')
+    [ -n "$val" ] || continue
+    case "$val" in 1|on|true|yes|ON|On|TRUE|YES) return 0;; *) return 1;; esac
+  done
+  return 1
+}
+
+if printf '%s' "$first_line" | grep -qE "$PATTERN"; then
+  # Regex pass — optional commitlint full-spec overlay
+  # Bật qua overlays(.local).conf (`commitlint=on`) HOẶC env GITHOOKS_COMMITLINT=1 (override); silent nếu disabled/chưa cài.
+  if overlay_on commitlint && command -v commitlint >/dev/null 2>&1; then
+    if ! commitlint --edit "$msg_file" >/dev/null 2>&1; then
+      printf "%b❌ commit-msg: commitlint detected spec violations%b\n" "$RED" "$NC"
+      commitlint --edit "$msg_file" 2>&1 | head -20
+      printf "\n%bBypass: git commit --no-verify (chỉ khi đã verify false-positive)%b\n" "$YELLOW" "$NC"
+      exit 1
+    fi
+  fi
+  exit 0
+fi
+
+printf "%bcommit-msg: invalid format%b\n" "$RED" "$NC"
+printf "  got:      %s\n" "$first_line"
+printf "  expected: %btype(scope): summary%b\n" "$YELLOW" "$NC"
+printf "  types:    feat | fix | docs | chore | refactor | test | style | perf | build | ci | revert\n"
+printf "  example:  fix(api): retry on upstream timeout\n"
+printf "\n%bBreaking change: thêm \`!\` sau type/scope (e.g. \`feat(api)!: drop v1 endpoint\`)%b\n" "$YELLOW" "$NC"
+printf "%bBypass: git commit --no-verify (chỉ khi thật sự cần)%b\n" "$YELLOW" "$NC"
+exit 1
