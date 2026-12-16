@@ -1,0 +1,46 @@
+# Cổng quét secret phía CI: chạy đúng wrapper của hook pre-commit (secret-scan/scan.sh) trên working tree,
+# nên cùng scanner, cùng rule, cùng canary. Không bypass được bằng `git commit --no-verify`.
+# Dùng:  - uses: noopworks/githooks@<sha>   # vX.Y.Z   (sau actions/checkout)
+# Script đi cùng đúng ref của action (github.action_path), không lệch phiên bản với hook.
+name: githooks secret-scan
+description: Quét secret toàn bộ working tree bằng scanner đã ghim (build từ nguồn, không mạng, canary, fail-closed).
+inputs:
+  path:
+    description: Thư mục cần quét, tương đối với thư mục làm việc của job.
+    default: .
+  scanners:
+    description: Backend, phân tách bằng dấu phẩy (rỗng = theo secret-scan/scan.conf của action).
+    default: ''
+  go-version:
+    description: Go dùng để bootstrap; build-go.sh ép đúng toolchain đã ghim.
+    default: '1.24'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: false
+
+    # Khoá cache theo file ghim + script build của chính action (hashFiles chỉ đọc được thư mục làm việc).
+    - id: key
+      shell: bash
+      run: |
+        h=$(cat "$GITHUB_ACTION_PATH"/secret-scan/backends/*.pin "$GITHUB_ACTION_PATH"/secret-scan/lib/build-go.sh \
+            | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)
+        echo "key=secret-scan-${RUNNER_OS}-${h}" >> "$GITHUB_OUTPUT"
+
+    # Chỉ tăng tốc: binary trong cache vẫn bị kiểm lại SHA-256 ghim mỗi lần chạy.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/noopworks/secret-scan
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Quét secret (working tree)
+      shell: bash
+      env:
+        SECRET_SCAN_ON_MISSING: block
+        SECRET_SCAN_BACKENDS: ${{ inputs.scanners }}
+        SCAN_PATH: ${{ inputs.path }}
+      run: |
+        "$GITHUB_ACTION_PATH/secret-scan/scan.sh" --dir "$SCAN_PATH"

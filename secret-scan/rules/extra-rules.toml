@@ -1,0 +1,14 @@
+# Rule bổ sung của noopworks, dùng CHUNG cho betterleaks và gitleaks (cú pháp tương thích).
+# `useDefault = true` giữ nguyên toàn bộ rule mặc định của công cụ, chỉ CỘNG THÊM rule dưới đây.
+# CẢNH BÁO: thiếu dòng `useDefault` thì công cụ lẳng lặng chỉ còn rule trong file này (fail-open);
+# canary của scan.sh sẽ bắt lỗi kiểu đó.
+title = "noopworks githooks extra rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "basic-auth-header"
+description = "HTTP Basic Authorization header chứa credential base64"
+regex = '''(?i)authorization["']?\s*[:=]\s*["']?basic\s+([a-z0-9+/]{12,}={0,3})'''
+keywords = ["basic"]

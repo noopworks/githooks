@@ -1,0 +1,6 @@
+# Cấu hình riêng từng workspace — không commit
+secret-denylist.local
+overlays.local.conf
+secret-scan/scan.local.conf
+# Sinh bởi install.sh (đường dẫn tuyệt đối của máy)
+/local/

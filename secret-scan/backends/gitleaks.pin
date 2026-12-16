@@ -1,0 +1,10 @@
+# Ghim nguồn + toolchain cho Gitleaks (backend dự phòng/so sánh).
+NAME=gitleaks
+VERSION=8.30.1
+TAG=v8.30.1
+COMMIT=83d9cd684c87d95d656c1458ef04895a7f1cbd8e
+REPO_URL=https://github.com/gitleaks/gitleaks
+GO_VERSION=1.27.4
+MAIN_PKG=main.go
+LDFLAGS_X=github.com/zricethezav/gitleaks/v8/version.Version=8.30.1
+SHA256_linux_amd64=c84468524aba2180bf2405fb1dec3524af02d8b447b0d79ad8678e0c2da15d36
