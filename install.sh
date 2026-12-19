@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # install.sh — áp hook của repo này cho MỌI repo dưới một workspace, qua includeIf trong cấu hình git toàn cục.
 #
-#   ./install.sh [--workspace DIR] [--unset-local] [--dry-run]
+#   ./install.sh [--workspace DIR] [--registry PATH] [--unset-local] [--dry-run]
 #   ./install.sh --check     [--workspace DIR]
 #   ./install.sh --uninstall [--workspace DIR] [--dry-run]
 #
 # DIR mặc định = thư mục cha của clone này (clone đặt ở <workspace>/.githooks).
+# PATH: registry cho hook pre-push, tương đối thì tính từ DIR; '' gỡ; bỏ cờ thì giữ giá trị đã ghi (design 009).
 # Cách làm: ghi local/gitconfig (gitignored) đặt core.hooksPath TUYỆT ĐỐI tới clone này, rồi thêm vào ~/.gitconfig:
 #   [includeIf "gitdir:<DIR>/"]
 #       path = <clone>/local/gitconfig
@@ -19,13 +20,14 @@ HOOKS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 INC="$HOOKS/local/gitconfig"
 TAB=$'\t'
 
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit "${2:-1}"; }
 
-ws=""; action=install; unset_local=0; dry=0
+ws=""; action=install; unset_local=0; dry=0; reg_set=0; reg=""
 while [ $# -gt 0 ]; do
   case $1 in
     --workspace) ws=${2:?--workspace cần đường dẫn}; shift ;;
+    --registry) [ $# -ge 2 ] || die "--registry cần đường dẫn ('' để gỡ)" 2; reg_set=1; reg=$2; shift ;;
     --check) action=check ;;
     --uninstall) action=uninstall ;;
     --unset-local) unset_local=1 ;;
@@ -80,10 +82,20 @@ scan_overrides() {
 
 check_exec() {
   local f bad=0
-  for f in "$HOOKS/pre-commit" "$HOOKS/commit-msg" "$HOOKS/secret-scan/scan.sh" "$HOOKS/secret-scan/lib/build-go.sh"; do
+  for f in "$HOOKS/pre-commit" "$HOOKS/commit-msg" "$HOOKS/pre-push" "$HOOKS/secret-scan/scan.sh" "$HOOKS/secret-scan/lib/build-go.sh"; do
     [ -x "$f" ] || { printf '  ⚠ %s không có quyền thực thi (core.filemode=false?) — git sẽ bỏ qua hook\n' "$f"; bad=1; }
   done
   return "$bad"
+}
+
+# Registry của pre-push (nếu đã cấu hình) phải đọc được đúng như hook đọc.
+check_registry() {
+  local r; r=$(git config -f "$INC" --get githooks.registry 2>/dev/null || true)
+  [ -n "$r" ] || return 0
+  # shellcheck source=lib/registry.sh
+  . "$HOOKS/lib/registry.sh"
+  if rg_load "$r"; then printf '✓ registry %s\n' "$r"; return 0; fi
+  printf '✗ registry %s: %s (pre-push sẽ chặn mọi push với PP-POLICY-ERROR)\n' "$r" "$RG_ERR"; return 1
 }
 
 case $action in
@@ -92,6 +104,17 @@ case $action in
     printf 'githooks: áp %s cho mọi repo dưới %s/\n' "$HOOKS" "$ws"
     run mkdir -p "$HOOKS/local"
     run git config -f "$INC" core.hooksPath "$HOOKS"
+    run git config -f "$INC" githooks.workspace "$ws"
+    if [ "$reg_set" = 1 ]; then
+      if [ -z "$reg" ]; then
+        [ "$dry" = 1 ] || git config -f "$INC" --unset githooks.registry 2>/dev/null || true
+        printf '  gỡ githooks.registry\n'
+      else
+        case $reg in /*) ;; *) reg="$ws/$reg" ;; esac
+        run git config -f "$INC" githooks.registry "$reg"
+        printf '  githooks.registry = %s\n' "$reg"
+      fi
+    fi
     if has_include; then
       printf '  includeIf đã có trong cấu hình git toàn cục — bỏ qua\n'
     else
@@ -115,6 +138,7 @@ case $action in
       printf '✗ chưa áp cho %s/ (chạy ./install.sh)\n' "$ws"; problems=1
     fi
     check_exec || problems=1
+    check_registry || problems=1
     scan_overrides || problems=1
     exit "$problems"
     ;;

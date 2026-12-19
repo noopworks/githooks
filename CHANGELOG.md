@@ -4,6 +4,12 @@ Theo [Semantic Versioning](https://semver.org/). Đổi tên biến môi trườ
 
 ## Chưa phát hành
 
+- **Hook mới `pre-push`** (design 009): chặn push tới đích không phải `origin`, `origin` lệch registry, cập nhật/xoá nhánh được
+  bảo vệ, dời/xoá tag. **Hành vi mới: bật sẵn**, không có công tắc tắt; không muốn thì ghim `v1.0.x`.
+- `install.sh`: luôn ghi `githooks.workspace`; `--registry <path>` ghi `githooks.registry`; `--check` kiểm registry đọc được và
+  bit thực thi của `pre-push`.
+- `lib/registry.sh`: đọc tập con YAML của registry bằng awk (không phụ thuộc yq/python).
+- `tests/run.sh` chạy trên bản sao của repo, không ghi `local/gitconfig` của clone đang cài; thêm mục 6 (pre-push).
 - README §Phát triển: không sửa hay đổi nhánh trong clone đã cài; phát triển trong worktree của clone đó; các bước phát hành.
 
 ## 1.0.0 — 2026-12-17

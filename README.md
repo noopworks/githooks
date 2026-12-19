@@ -2,13 +2,14 @@
 
 Git hook dùng chung của Noopworks và action CI chạy cùng bộ quét.
 
-Shared git hooks for Noopworks workspaces (secret scanning, commit-message check) plus a CI action that runs the same scanner.
+Shared git hooks for Noopworks workspaces (secret scanning, commit-message check, push guard) plus a CI action that runs the same scanner.
 Docs are in Vietnamese.
 
 | Thành phần | Gác |
 |---|---|
 | `pre-commit` | (1) regex secret phổ biến (AWS, GCP, GitHub, Slack, private key, connection string) và tên file nhạy cảm (`.env`, `*.pem`, `id_rsa`…); (2) đường dẫn home lộ username và token trong denylist cục bộ; (3) scanner ngoài `secret-scan/` (betterleaks mặc định, build từ nguồn đã ghim, quét không mạng, canary, fail-closed) |
 | `commit-msg` | dòng đầu theo Conventional Commits `type(scope): summary`; commitlint tuỳ chọn |
+| `pre-push` | push tới đích không phải `origin`, `origin` lệch registry, cập nhật/xoá nhánh được bảo vệ, dời/xoá tag (§Hook pre-push) |
 | `action.yml` | cổng CI: chạy `secret-scan/scan.sh --dir` trên working tree, cùng scanner và rule với hook |
 | `install.sh` | áp hook cho mọi repo dưới một workspace bằng `includeIf` |
 
@@ -53,6 +54,36 @@ Cấu hình của tổ chức không nằm trong repo này. Đặt file **gitign
 
 Thứ tự ưu tiên: biến môi trường (`GITHOOKS_<NAME>`, `SECRET_SCAN_*`) > file `.local` > file mặc định của repo.
 
+## Hook pre-push
+
+Chống **nhầm**, không chống cố ý: chạy ở máy, không gọi mạng, không có công tắc tắt qua biến môi trường.
+
+| Mã | Chặn khi |
+|---|---|
+| `PP-POLICY-ERROR` | đã cấu hình registry mà không đọc được, sai `schema_version`, có cú pháp ngoài tập con, hoặc thiếu `githooks.workspace` |
+| `PP-ORIGIN-MISMATCH` | URL push của `origin` khác `url` của entry trong registry, hoặc entry `url: null` |
+| `PP-REMOTE-PULL-ONLY` | đích trùng URL của remote khai `push: false` |
+| `PP-TARGET-NOT-ORIGIN` | đích (URL git thật sự đẩy tới, đã áp `pushurl`/`insteadOf`) khác URL push của `origin` |
+| `PP-PROTECTED-DELETE` / `PP-PROTECTED-UPDATE` | xoá / cập nhật nhánh được bảo vệ đã có ở remote (kể cả force) |
+| `PP-TAG-REWRITE` | dời hay xoá tag đã có ở remote |
+
+Vẫn cho: nhánh khác (kể cả force, xoá), tạo nhánh được bảo vệ chưa có ở remote (bootstrap repo trống), tạo tag mới, ref
+ngoài `refs/heads/` và `refs/tags/`.
+
+Nhánh được bảo vệ: `main`, `master`, `release/*`, cộng `branch` và giá trị `uses` của entry trong registry, cộng
+`git config --add githooks.protectedBranch '<glob>'`.
+
+**Registry (tuỳ chọn):** `install.sh --registry <path>` (tương đối thì tính từ workspace; `''` để gỡ). Hook đọc **bản đã commit**
+nếu file nằm trong repo git, nên bản đang sửa dở không có hiệu lực. Trường được đọc (`schema_version: 1`): `workspace.url`;
+`projects[]`, `repos[]`: `path`, `url`, `branch`, `uses`, `remotes.<tên>.{url,push}`. Repo khớp entry theo `path` (so với gốc
+workspace, tính từ worktree chính) rồi theo URL của `origin`. Tập con YAML: block mapping/sequence thụt bằng dấu cách, scalar
+thường hoặc trong nháy, flow mapping một tầng `{a: b}`, comment `#`; anchor, block scalar, tab thụt đầu dòng hay nhiều
+document ⇒ `PP-POLICY-ERROR`.
+
+**Host alias SSH** (vd `git@github.com-work:o/r`): `git config --add githooks.hostAlias github.com-work=github.com`.
+
+Không muốn hook này: ghim `v1.0.x`.
+
 ## Cổng CI
 
 Hook cục bộ bỏ qua được (`--no-verify`) và không chạy ở máy chưa cài, nên CI mới là cổng chặn merge:
@@ -74,7 +105,8 @@ Script đi cùng đúng ref của action nên không lệch phiên bản. Action
 
 ## Bỏ qua khi bắt buộc
 
-`git commit --no-verify` bỏ qua cả hai hook. Chỉ dùng khi đã xác minh là false-positive; CI vẫn quét lại.
+`git commit --no-verify` bỏ qua `pre-commit` và `commit-msg`; `git push --no-verify` bỏ qua `pre-push`. Chỉ người dùng, và chỉ khi
+đã xác minh; CI vẫn quét lại.
 
 ## Phát triển
 
@@ -104,6 +136,8 @@ Script đi cùng đúng ref của action nên không lệch phiên bản. Action
 - Regex của `pre-commit` chỉ phủ vài lớp mẫu; độ phủ thật nhờ `secret-scan`.
 - `commit-msg` chỉ kiểm dòng đầu; body/footer cần commitlint.
 - Hook chạy ở máy, không phải cổng phía server; dùng action CI và bảo vệ nhánh trên host git.
+- `pre-push` không thấy nhánh bị xoá bởi `git push --mirror` (git không đưa các xoá đó vào stdin của hook; `--prune` thì có).
+  Bypass cố ý (`--no-verify`, `-c core.hooksPath=`, API của host) nằm ngoài phạm vi.
 
 ## License
 

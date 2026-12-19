@@ -44,5 +44,8 @@ jobs:
         with:
           path: ~/.cache/noopworks/secret-scan
           key: secret-scan-${{ runner.os }}-${{ hashFiles('secret-scan/backends/*.pin', 'secret-scan/lib/build-go.sh') }}
+      - name: pre-push không gọi mạng (design 009)
+        if: runner.os == 'Linux'
+        run: "! grep -nE '\\b(ls-remote|fetch|curl|wget|ssh)\\b' pre-push lib/registry.sh"
       - name: Bộ kiểm hook
         run: /bin/bash tests/run.sh

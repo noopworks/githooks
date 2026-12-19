@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# pre-push — chặn push sai đích và push thẳng nhánh được bảo vệ (design 009).
+# Phiên bản: theo tag của repo githooks (xem CHANGELOG.md). Cách áp: README.md (install.sh).
+#
+# Chặn (in một dòng mỗi lỗi: "pre-push: <MÃ> <ref | *> — <lý do>. <cách sửa>"):
+#   PP-POLICY-ERROR       registry đã cấu hình mà không đọc được / sai schema / ngoài tập con / thiếu githooks.workspace
+#   PP-ORIGIN-MISMATCH    origin của repo khác url của entry trong registry (hoặc entry url: null)
+#   PP-REMOTE-PULL-ONLY   đích trùng URL một remote khai push: false
+#   PP-TARGET-NOT-ORIGIN  đích ($2, URL đẩy thật) khác URL push của origin
+#   PP-PROTECTED-DELETE   xoá nhánh được bảo vệ
+#   PP-PROTECTED-UPDATE   cập nhật nhánh được bảo vệ đã có ở remote (kể cả force)
+#   PP-TAG-REWRITE        dời hay xoá tag đã có ở remote
+# Cho: nhánh khác (tạo/cập nhật/force/xoá), tạo nhánh bảo vệ chưa có ở remote (bootstrap), tạo tag mới, ref ngoài
+# refs/heads và refs/tags.
+# Nhánh bảo vệ: main, master, release/* ∪ branch và uses của entry ∪ git config githooks.protectedBranch (glob).
+# Cấu hình (install.sh ghi vào local/gitconfig): githooks.workspace, githooks.registry, githooks.hostAlias (alias=host).
+# Hook lõi, không có công tắc tắt qua biến môi trường. Chống nhầm, không chống cố ý (design 009 §c).
+set -u
+
+HOOKS_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=lib/registry.sh
+. "$HOOKS_DIR/lib/registry.sh"
+
+remote_arg=${1:-}
+target=${2:-}
+
+refs=$(cat)
+[ -n "$refs" ] || exit 0
+
+blocked=0
+say() { printf 'pre-push: %s %s — %s. %s\n' "$1" "$2" "$3" "$4" >&2; blocked=1; }
+fin() { [ "$blocked" -eq 0 ] || exit 1; exit 0; }
+is_zero() { case $1 in *[!0]*) return 1 ;; *) return 0 ;; esac; }
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$(pwd -P)
+top=$(cd "$top" && pwd -P)
+main_wt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+if [ -n "$main_wt" ] && [ -d "$main_wt" ]; then main_wt=$(cd "$main_wt" && pwd -P); else main_wt=$top; fi
+
+ws=$(git config --get githooks.workspace 2>/dev/null || true)
+reg=$(git config --get githooks.registry 2>/dev/null || true)
+[ -z "$ws" ] || { [ -d "$ws" ] && ws=$(cd "$ws" && pwd -P); }
+
+origin_push=$(git remote get-url --push origin 2>/dev/null || true)
+
+# --- registry và entry -------------------------------------------------------------------------------------------------
+entry=""        # tiền tố khóa của entry (vd repos.3) hoặc "workspace"
+entry_name=""
+if [ -n "$reg" ]; then
+  if [ -z "$ws" ]; then
+    say PP-POLICY-ERROR '*' "đã cấu hình githooks.registry nhưng thiếu githooks.workspace" "Chạy lại install.sh --workspace <thư mục>"
+    fin
+  fi
+  if ! rg_load "$reg"; then
+    say PP-POLICY-ERROR '*' "$RG_ERR" "Sửa registry hoặc cấu hình rồi push lại"
+    fin
+  fi
+  if [ -n "$ws" ] && [ "$main_wt" = "$ws" ]; then
+    entry=workspace; entry_name="workspace"
+  elif [ -n "$ws" ]; then
+    case $main_wt in
+      "$ws"/*) rel=${main_wt#"$ws"/}
+        for k in $(rg_keys '^(projects|repos)\.[0-9]+\.path$'); do
+          v=$(rg_get "$k"); v=${v#./}; v=${v%/}
+          if [ "$v" = "$rel" ]; then entry=${k%.path}; break; fi
+        done ;;
+    esac
+  fi
+  if [ -z "$entry" ] && [ -n "$origin_push" ]; then
+    on=$(norm_url "$origin_push" "$top")
+    for k in $(rg_keys '^(projects|repos)\.[0-9]+\.url$'); do
+      v=$(rg_get "$k")
+      case $v in ''|null) continue ;; esac
+      if [ "$(norm_url "$v" "$ws")" = "$on" ]; then entry=${k%.url}; break; fi
+    done
+  fi
+  [ -z "$entry" ] || [ "$entry" = workspace ] || entry_name=$(rg_get "$entry.name")
+fi
+
+# --- kiểm cấp remote ------------------------------------------------------------------------------------------------------
+shown_target=$(redact_url "$target")
+if [ -z "$origin_push" ]; then
+  say PP-TARGET-NOT-ORIGIN '*' "repo không có remote origin, đích là $shown_target" "Thêm origin của tổ chức rồi push vào origin"
+  fin
+fi
+on=$(norm_url "$origin_push" "$top")
+
+if [ -n "$entry" ]; then
+  eurl=$(rg_get "$entry.url")
+  case $eurl in
+    ''|null)
+      say PP-ORIGIN-MISMATCH '*' "registry khai ${entry_name:-entry} không có remote (url: null)" "Không push repo này, hoặc khai url trong registry"
+      fin ;;
+  esac
+  if [ "$(norm_url "$eurl" "$ws")" != "$on" ]; then
+    say PP-ORIGIN-MISMATCH '*' "origin ($(redact_url "$origin_push")) khác url của ${entry_name:-entry} trong registry ($(redact_url "$eurl"))" \
+      "Sửa remote origin hoặc registry"
+    fin
+  fi
+  tn=$(norm_url "$target" "$top")
+  for k in $(rg_keys "^$(printf '%s' "$entry" | sed 's/\./\\./g')\\.remotes\\.[^.]+\\.push\$"); do
+    [ "$(rg_get "$k")" = false ] || continue
+    rname=${k%.push}; rname=${rname##*.remotes.}
+    rurl=$(rg_get "${k%.push}.url")
+    [ -n "$rurl" ] || continue
+    if [ "$(norm_url "$rurl" "$ws")" = "$tn" ]; then
+      say PP-REMOTE-PULL-ONLY '*' "đích $shown_target là remote '$rname' chỉ để pull (push: false)" "Không push vào remote này"
+      fin
+    fi
+  done
+fi
+
+if [ "$(norm_url "$target" "$top")" != "$on" ]; then
+  say PP-TARGET-NOT-ORIGIN '*' "đích $shown_target (remote '$(redact_url "$remote_arg")') không phải origin ($(redact_url "$origin_push"))" \
+    "Push vào origin; remote khác chỉ để pull"
+  fin
+fi
+
+# --- nhánh bảo vệ ----------------------------------------------------------------------------------------------------------
+protected="main
+master
+release/*"
+if [ -n "$entry" ] && [ "$entry" != workspace ]; then
+  b=$(rg_get "$entry.branch"); [ -z "$b" ] || protected="$protected
+$b"
+  for k in $(rg_keys "^$(printf '%s' "$entry" | sed 's/\./\\./g')\\.uses\\."); do
+    v=$(rg_get "$k"); [ -z "$v" ] || protected="$protected
+$v"
+  done
+fi
+extra=$(git config --get-all githooks.protectedBranch 2>/dev/null || true)
+[ -z "$extra" ] || protected="$protected
+$extra"
+
+is_protected() {
+  local pat
+  while IFS= read -r pat; do
+    [ -n "$pat" ] || continue
+    # shellcheck disable=SC2254  # pat là glob có chủ đích
+    case $1 in $pat) return 0 ;; esac
+  done <<EOF
+$protected
+EOF
+  return 1
+}
+
+while read -r lref loid rref roid; do
+  [ -n "${rref:-}" ] || continue
+  case $rref in
+    refs/heads/*)
+      name=${rref#refs/heads/}
+      is_protected "$name" || continue
+      if is_zero "$loid"; then
+        say PP-PROTECTED-DELETE "$rref" "$name là nhánh được bảo vệ" "Không xoá nhánh được bảo vệ bằng push"
+      elif ! is_zero "$roid"; then
+        say PP-PROTECTED-UPDATE "$rref" "$name là nhánh được bảo vệ" "Push nhánh tính năng rồi mở PR"
+      fi ;;
+    refs/tags/*)
+      if ! is_zero "$roid"; then
+        say PP-TAG-REWRITE "$rref" "tag ${rref#refs/tags/} đã có ở remote" "Tạo tag mới, không dời hay xoá tag đã phát hành"
+      fi ;;
+  esac
+done <<EOF
+$refs
+EOF
+
+: "${lref:-}"
+fin
