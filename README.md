@@ -78,6 +78,21 @@ Script đi cùng đúng ref của action nên không lệch phiên bản. Action
 
 ## Phát triển
 
+- **Không sửa và không đổi nhánh trong clone đã cài** (`<workspace>/.githooks`): `core.hooksPath` của mọi repo trong
+  workspace trỏ vào working tree của clone đó, nên `git switch` hay một hook sửa dở có hiệu lực ngay cho tất cả, và hook
+  hỏng có thể chặn commit ở mọi repo. Clone đã cài chỉ đứng detached ở tag đang dùng.
+- Phát triển trong worktree của chính clone đó, đặt ngoài workspace:
+
+  ```bash
+  git -C .githooks fetch origin main
+  git -C .githooks worktree add --no-track -b <nhánh> <thư mục cha>/.worktrees/githooks-<nhánh> origin/main
+  ```
+
+  Commit trong worktree vẫn chạy hook của tag đã cài (gitdir của worktree nằm trong clone đã cài), nên bản đang sửa không
+  ảnh hưởng repo nào. Kiểm bản mới bằng `tests/run.sh` trong worktree và CI của PR (CI gọi `uses: ./`, tức quét bằng chính
+  bản trong PR).
+- Phát hành: merge → tag → mỗi workspace đổi SHA của action trong workflow và ref đã ghim, rồi
+  `git -C .githooks switch --detach <tag>`. Gỡ worktree bằng `git -C .githooks worktree remove <path>`.
 - Kiểm end-to-end (cấu hình git tạm, không đụng `~/.gitconfig`): `bash tests/run.sh`. CI chạy trên Linux và macOS
   (`/bin/bash` 3.2).
 - File hook phải giữ mode `100755` (`git ls-files -s`).

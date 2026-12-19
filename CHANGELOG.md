@@ -2,6 +2,10 @@
 
 Theo [Semantic Versioning](https://semver.org/). Đổi tên biến môi trường, file cấu hình hay cách áp là thay đổi major.
 
+## Chưa phát hành
+
+- README §Phát triển: không sửa hay đổi nhánh trong clone đã cài; phát triển trong worktree của clone đó; các bước phát hành.
+
 ## 1.0.0 — 2026-12-17
 
 Bản đầu, chuyển từ thư mục hook dùng chung của workspace Noopworks (`pre-commit` 1.3, `commit-msg` 1.1).
