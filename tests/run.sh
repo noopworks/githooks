@@ -5,10 +5,18 @@
 # Cần git ≥ 2.32; lần đầu cần go + mạng để build scanner (sau đó dùng cache ~/.cache/noopworks/secret-scan).
 set -u
 
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 T=$(mktemp -d "${TMPDIR:-/tmp}/githooks-test.XXXXXX")
 T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
+
+# Chạy trên BẢN SAO của repo: install.sh ghi local/gitconfig cạnh chính nó, nên chạy thẳng trên clone đã cài sẽ ghi đè
+# cấu hình đang dùng của cả workspace (design 009 NFR-05).
+fp_local() { if [ -f "$SRC/local/gitconfig" ]; then cksum < "$SRC/local/gitconfig"; else echo none; fi; }
+SRC_LOCAL_BEFORE=$(fp_local)
+mkdir -p "$T/githooks"
+(cd "$SRC" && tar cf - --exclude ./.git --exclude ./local .) | (cd "$T/githooks" && tar xf -)
+ROOT="$T/githooks"
 
 # Giữ cache scanner thật dù đổi cấu hình git.
 export SECRET_SCAN_CACHE="${SECRET_SCAN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/noopworks/secret-scan}"
@@ -75,6 +83,13 @@ out=$("$ROOT/install.sh" --check --workspace "$WS" 2>&1) && ok "--check sạch s
 echo "5. uninstall"
 "$ROOT/install.sh" --uninstall --workspace "$WS" >/dev/null 2>&1
 [ -z "$(git -C "$WS/r1" config core.hooksPath)" ] && ok "uninstall gỡ includeIf" || bad "uninstall không gỡ"
+
+# shellcheck source=tests/pre-push.sh
+. "$SRC/tests/pre-push.sh"
+
+echo "7. bộ test không chạm cấu hình thật"
+[ "$(fp_local)" = "$SRC_LOCAL_BEFORE" ] && ok "NFR-05 local/gitconfig của repo nguồn không đổi" \
+  || bad "NFR-05 local/gitconfig của repo nguồn bị ghi"
 
 printf '\n%d đạt, %d lỗi\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
