@@ -54,6 +54,7 @@ function value(k, v,   c, body, n, i, parts, kv, j, kk, vv) {
     }
     return
   }
+  if (c != "\"" && c != "\047" && index(v, ": ")) fail("giá trị không nháy chứa \": \" (YAML không hợp lệ, đặt giá trị trong nháy)")
   v = unq(v); if (v == "~") v = "null"
   emit(k, v)
 }

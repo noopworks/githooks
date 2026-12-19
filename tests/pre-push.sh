@@ -268,6 +268,11 @@ git -C "$re" config --unset githooks.registry
 policy_case "schema_version 2" "$(printf 'schema_version: 2\nrepos: []\n')"
 policy_case "có anchor" "$(printf 'schema_version: 1\nworkspace:\n  url: &u %s\nrepos: []\n' "$R/ws.git")"
 policy_case "thụt bằng tab" "$(printf 'schema_version: 1\nworkspace:\n\turl: %s\n' "$R/ws.git")"
+policy_case "giá trị không nháy chứa ': '" "$(printf 'schema_version: 1\nworkspace:\n  url: %s\ncategories:\n  org: a (b: c)\n' "$R/ws.git")"
+printf 'schema_version: 1\nworkspace:\n  url: %s\ncategories:\n  org: "a (b: c)"\n' "$R/ws.git" > "$W/registry-bad.yaml"
+git -C "$re" config githooks.registry "$W/registry-bad.yaml"
+expect_allow "giá trị trong nháy chứa ': ' vẫn hợp lệ" "$re" -- git push -q origin HEAD:refs/heads/feat/quoted
+git -C "$re" config --unset githooks.registry
 saved_ws=$(git config -f "$INC6" --get githooks.workspace)
 git config -f "$INC6" --unset githooks.workspace
 expect_block PP-POLICY-ERROR "ERR-PP-POLICY-ERROR thiếu githooks.workspace" "$re" "$be" feat/x -- git push -q origin HEAD:refs/heads/feat/x

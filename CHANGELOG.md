@@ -2,6 +2,11 @@
 
 Theo [Semantic Versioning](https://semver.org/). Đổi tên biến môi trường, file cấu hình hay cách áp là thay đổi major.
 
+## 1.1.1 — 2026-12-19
+
+- `lib/registry.sh`: giá trị không nằm trong nháy mà chứa `: ` (YAML không hợp lệ) giờ là `PP-POLICY-ERROR`; trước đó parser
+  đọc dễ dãi theo dấu `: ` đầu tiên, lệch với nguyên tắc "ngoài tập con thì chặn" của design 009.
+
 ## 1.1.0 — 2026-12-19
 
 - **Hook mới `pre-push`** (design 009): chặn push tới đích không phải `origin`, `origin` lệch registry, cập nhật/xoá nhánh được
