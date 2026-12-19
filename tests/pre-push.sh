@@ -149,10 +149,11 @@ git init -q --bare "$R/empty.git"; git -C "$r0" remote add origin "$R/empty.git"
 expect_allow "INV-07 cho tạo main ở remote trống" "$r0" -- git push -q origin HEAD:main
 [ "$(remote_sha "$R/empty.git" main)" != none ] && ok "INV-07 remote có main" || bad "INV-07 remote không có main"
 
-# --mirror xoá main (local không có main).
+# Xoá hàng loạt bằng --prune (local không có master). Không dùng --mirror: git không đưa các xoá của --mirror vào stdin
+# của pre-push (giới hạn đã ghi ở README §Giới hạn; owner duyệt đổi ca này 2026-12-19, design 009 0.1.2).
 newrepo; rmir=$REPO; bm=$BARE
-git -C "$rmir" switch -q -c other && git -C "$rmir" branch -D main >/dev/null
-expect_block PP-PROTECTED-DELETE "INV-06 chặn xoá main qua --mirror" "$rmir" "$bm" main -- git push -q --mirror origin
+git -C "$rmir" branch -D master >/dev/null
+expect_block PP-PROTECTED-DELETE "INV-06 chặn xoá master qua --prune" "$rmir" "$bm" master -- git push -q --prune origin 'refs/heads/*:refs/heads/*'
 
 # Đích khác origin.
 newrepo; ru=$REPO; bu=$BARE
