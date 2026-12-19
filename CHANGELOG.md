@@ -2,7 +2,7 @@
 
 Theo [Semantic Versioning](https://semver.org/). Đổi tên biến môi trường, file cấu hình hay cách áp là thay đổi major.
 
-## Chưa phát hành
+## 1.1.0 — 2026-12-19
 
 - **Hook mới `pre-push`** (design 009): chặn push tới đích không phải `origin`, `origin` lệch registry, cập nhật/xoá nhánh được
   bảo vệ, dời/xoá tag. **Hành vi mới: bật sẵn**, không có công tắc tắt; không muốn thì ghim `v1.0.x`.
